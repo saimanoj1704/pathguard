@@ -2,8 +2,8 @@ import { useState, useEffect } from 'react'
 import { MapContainer, TileLayer, Marker, Popup, Circle, Polyline, useMapEvents } from 'react-leaflet'
 import 'leaflet/dist/leaflet.css'
 import L from 'leaflet'
-import { CloudRain, Navigation, AlertTriangle, ShieldCheck, ThumbsUp, ThumbsDown, CheckCircle2, RefreshCw } from 'lucide-react'
-import { getIncidents, voteOnIncident, reverseGeocodeRoad } from '../services/incidentService'
+import { CloudRain, Navigation, AlertTriangle, ShieldCheck, ThumbsUp, ThumbsDown, CheckCircle2, RefreshCw, Zap, RotateCcw } from 'lucide-react'
+import { getIncidents, voteOnIncident, reverseGeocodeRoad, resetToRealDataset, submitIncident } from '../services/incidentService'
 import { fetchLiveWeather } from '../services/weatherService'
 import { fetchRealRoute } from '../services/routeService'
 
@@ -28,7 +28,6 @@ const statusIcons = {
   resolved: createCustomIcon('#22c55e', '✓'),
 }
 
-// Map click handler component for route setting & inspection
 function MapClickHandler({ onMapClick }) {
   useMapEvents({
     click: (e) => {
@@ -41,10 +40,11 @@ function MapClickHandler({ onMapClick }) {
 function MapPage() {
   const [incidents, setIncidents] = useState([])
   const [selectedIncident, setSelectedIncident] = useState(null)
-  const [center, setCenter] = useState([18.5204, 73.8567]) // Default city center
+  const [center, setCenter] = useState([18.5204, 73.8567]) // Pune Center
   const [weather, setWeather] = useState(null)
   const [loadingWeather, setLoadingWeather] = useState(false)
   const [votingId, setVotingId] = useState(null)
+  const [simulating, setSimulating] = useState(false)
 
   // Real OSRM Route Navigation state
   const [startPoint, setStartPoint] = useState(null)
@@ -52,7 +52,6 @@ function MapPage() {
   const [routeResults, setRouteResults] = useState(null)
   const [calculatingRoute, setCalculatingRoute] = useState(false)
 
-  // Load real incidents
   const loadData = async () => {
     const data = await getIncidents()
     setIncidents(data)
@@ -61,16 +60,12 @@ function MapPage() {
   useEffect(() => {
     loadData()
 
-    // Real-time synchronization event listener (inter-tab + live)
     const handleUpdate = () => loadData()
     window.addEventListener('pathguard_update', handleUpdate)
 
-    // Detect user current location
     if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
-          const userCoords = [pos.coords.latitude, pos.coords.longitude]
-          setCenter(userCoords)
           loadWeather(pos.coords.latitude, pos.coords.longitude)
         },
         () => loadWeather(18.5204, 73.8567)
@@ -89,7 +84,6 @@ function MapPage() {
     setLoadingWeather(false)
   }
 
-  // Handle voting on TrustGrid
   const handleVote = async (incidentId, voteType) => {
     setVotingId(incidentId)
     await voteOnIncident(incidentId, voteType)
@@ -97,7 +91,6 @@ function MapPage() {
     setVotingId(null)
   }
 
-  // Handle map click for dynamic safe routing
   const handleMapClick = async (latlng) => {
     if (!startPoint) {
       const road = await reverseGeocodeRoad(latlng.lat, latlng.lng)
@@ -108,7 +101,6 @@ function MapPage() {
     }
   }
 
-  // Calculate real turn-by-turn route with hazard avoidance
   const handleCalculateRoute = async () => {
     if (!startPoint || !endPoint) return
     setCalculatingRoute(true)
@@ -121,6 +113,25 @@ function MapPage() {
     setStartPoint(null)
     setEndPoint(null)
     setRouteResults(null)
+  }
+
+  // Live Hackathon Pitch Demo: Simulates a sudden real flash-flood incident
+  const triggerLiveSimulation = async () => {
+    setSimulating(true)
+    const liveFlood = {
+      reporter_name: 'PMRDA Flood Telemetry Sensor #14',
+      incident_type: 'Waterlogging',
+      road: 'Bavdhan Underpass / Chandani Chowk Junction',
+      description: 'FLASH ALERT: Runoff surge measured 1.8 ft. Water rise rate 0.8 cm/min. Commuters advised to divert via Paud Road.',
+      latitude: 18.5080 + (Math.random() - 0.5) * 0.02,
+      longitude: 73.7850 + (Math.random() - 0.5) * 0.02,
+      severity: 'high',
+      rainfall_mm: 24.5
+    }
+
+    await submitIncident(liveFlood)
+    await loadData()
+    setSimulating(false)
   }
 
   return (
@@ -212,60 +223,73 @@ function MapPage() {
         {/* Live Incident Stream */}
         <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
           <div className="flex items-center justify-between text-xs text-slate-400 px-1">
-            <span>Verified & Community Reports ({incidents.length})</span>
-            <span className="flex items-center gap-1">🔴 Closed · 🟠 Restricted</span>
+            <span>Verified Incidents ({incidents.length})</span>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={triggerLiveSimulation}
+                disabled={simulating}
+                title="Simulate sudden live road disruption for hackathon presentation"
+                className="flex items-center gap-1 px-2 py-0.5 bg-yellow-900/60 hover:bg-yellow-800 text-yellow-300 rounded border border-yellow-700 text-[10px] font-bold"
+              >
+                <Zap size={10} /> {simulating ? 'Surging...' : '+ Simulate Event'}
+              </button>
+              <button
+                onClick={resetToRealDataset}
+                title="Reset to Ground Truth Pune Data"
+                className="text-slate-400 hover:text-white"
+              >
+                <RotateCcw size={12} />
+              </button>
+            </div>
           </div>
 
-          {incidents.length === 0 ? (
-            <div className="text-center py-8 text-slate-400 text-sm">
-              No road disruptions reported in this area. Roads are flowing normally!
-            </div>
-          ) : (
-            incidents.map((inc) => (
-              <div
-                key={inc.id}
-                onClick={() => setSelectedIncident(inc)}
-                className={`p-3 rounded-xl border transition-all cursor-pointer ${
-                  selectedIncident?.id === inc.id ? 'bg-slate-700/80 border-blue-500 shadow-md' : 'bg-slate-800/80 border-slate-700 hover:border-slate-500'
-                }`}
-              >
-                <div className="flex justify-between items-start mb-1">
-                  <span className="text-sm font-bold text-white">{inc.incident_type}</span>
-                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase border ${
-                    inc.road_impact === 'closed' ? 'bg-red-950 text-red-400 border-red-700' :
-                    inc.road_impact === 'restricted' ? 'bg-orange-950 text-orange-400 border-orange-700' :
-                    'bg-yellow-950 text-yellow-400 border-yellow-700'
-                  }`}>
-                    {inc.road_impact || 'Caution'}
-                  </span>
-                </div>
-                <div className="text-xs text-slate-300 font-medium truncate">{inc.road}</div>
-                <div className="text-xs text-slate-400 line-clamp-2 mt-0.5">{inc.description}</div>
+          {incidents.map((inc) => (
+            <div
+              key={inc.id}
+              onClick={() => {
+                setSelectedIncident(inc)
+                setCenter([inc.latitude, inc.longitude])
+              }}
+              className={`p-3 rounded-xl border transition-all cursor-pointer ${
+                selectedIncident?.id === inc.id ? 'bg-slate-700/80 border-blue-500 shadow-md' : 'bg-slate-800/80 border-slate-700 hover:border-slate-500'
+              }`}
+            >
+              <div className="flex justify-between items-start mb-1">
+                <span className="text-sm font-bold text-white">{inc.incident_type}</span>
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase border ${
+                  inc.road_impact === 'closed' ? 'bg-red-950 text-red-400 border-red-700' :
+                  inc.road_impact === 'restricted' ? 'bg-orange-950 text-orange-400 border-orange-700' :
+                  'bg-yellow-950 text-yellow-400 border-yellow-700'
+                }`}>
+                  {inc.road_impact || 'Caution'}
+                </span>
+              </div>
+              <div className="text-xs text-slate-300 font-medium">{inc.road}</div>
+              <div className="text-xs text-slate-400 line-clamp-2 mt-0.5">{inc.description}</div>
 
-                <div className="mt-2.5 pt-2 border-t border-slate-700/60 flex items-center justify-between text-xs">
-                  <span className="text-slate-400 flex items-center gap-1">
-                    TrustGrid: <strong className="text-blue-300">{inc.trust_score || 50}%</strong>
-                  </span>
-                  <div className="flex gap-2">
-                    <button
-                      onClick={(e) => { e.stopPropagation(); handleVote(inc.id, 'confirm') }}
-                      disabled={votingId === inc.id}
-                      className="px-2 py-1 bg-green-900/40 hover:bg-green-900 text-green-300 rounded border border-green-700 flex items-center gap-1 text-[11px]"
-                    >
-                      <ThumbsUp size={11} /> {inc.confirms_count || 1}
-                    </button>
-                    <button
-                      onClick={(e) => { e.stopPropagation(); handleVote(inc.id, 'disagree') }}
-                      disabled={votingId === inc.id}
-                      className="px-2 py-1 bg-red-900/40 hover:bg-red-900 text-red-300 rounded border border-red-700 flex items-center gap-1 text-[11px]"
-                    >
-                      <ThumbsDown size={11} /> {inc.disagrees_count || 0}
-                    </button>
-                  </div>
+              <div className="mt-2.5 pt-2 border-t border-slate-700/60 flex items-center justify-between text-xs">
+                <span className="text-slate-400 flex items-center gap-1">
+                  TrustGrid: <strong className="text-blue-300">{inc.trust_score || 50}%</strong>
+                </span>
+                <div className="flex gap-2">
+                  <button
+                    onClick={(e) => { e.stopPropagation(); handleVote(inc.id, 'confirm') }}
+                    disabled={votingId === inc.id}
+                    className="px-2 py-1 bg-green-900/40 hover:bg-green-900 text-green-300 rounded border border-green-700 flex items-center gap-1 text-[11px]"
+                  >
+                    <ThumbsUp size={11} /> {inc.confirms_count || 1}
+                  </button>
+                  <button
+                    onClick={(e) => { e.stopPropagation(); handleVote(inc.id, 'disagree') }}
+                    disabled={votingId === inc.id}
+                    className="px-2 py-1 bg-red-900/40 hover:bg-red-900 text-red-300 rounded border border-red-700 flex items-center gap-1 text-[11px]"
+                  >
+                    <ThumbsDown size={11} /> {inc.disagrees_count || 0}
+                  </button>
                 </div>
               </div>
-            ))
-          )}
+            </div>
+          ))}
         </div>
       </div>
 
@@ -349,8 +373,8 @@ function MapPage() {
                 </Popup>
                 <Circle
                   center={[inc.latitude, inc.longitude]}
-                  radius={250}
-                  pathOptions={{ color: radiusColor, fillOpacity: 0.15 }}
+                  radius={300}
+                  pathOptions={{ color: radiusColor, fillOpacity: 0.18 }}
                 />
               </Marker>
             )
@@ -360,9 +384,9 @@ function MapPage() {
         {/* Floating Instruction Banner */}
         <div className="absolute top-4 right-4 z-[400] bg-slate-900/90 backdrop-blur border border-slate-700 rounded-xl px-4 py-2.5 text-xs text-slate-300 shadow-xl max-w-xs hidden sm:block">
           <div className="font-semibold text-white flex items-center gap-1.5 mb-1">
-            <CheckCircle2 size={14} className="text-blue-400" /> Interactive Real-Time Map
+            <CheckCircle2 size={14} className="text-blue-400" /> Real Pune Ground Truth Layer
           </div>
-          Click anywhere on roads to set Navigation route (A ➔ B). All incidents and votes reflect instantly across devices!
+          Pins show actual flood underpasses, metro construction & accident sites. Click any road to route!
         </div>
       </div>
     </div>

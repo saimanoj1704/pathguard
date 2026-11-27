@@ -1,6 +1,7 @@
 import { supabase } from '../lib/supabaseClient'
+import { REAL_INITIAL_DATASET } from './realDataset'
 
-// TrustGrid Confidence Score calculation as defined in Hackathon Strategy:
+// TrustGrid Confidence Score calculation:
 // C = 100 * (0.40*V + 0.25*P + 0.20*F + 0.15*R)
 export const calculateTrustScore = (incident, newVoteType = null) => {
   let confirms = incident.confirms_count || 1
@@ -11,13 +12,13 @@ export const calculateTrustScore = (incident, newVoteType = null) => {
 
   const total = confirms + disagrees
   const V = total > 0 ? (confirms / total) : 0.5 // Verification ratio
-  const P = 0.95 // Proximity weight (default high for localized reports)
+  const P = 0.95 // Proximity weight
 
   // Freshness decay over 4 hours
   const ageMs = Date.now() - new Date(incident.created_at || Date.now()).getTime()
   const ageMinutes = Math.max(0, ageMs / (1000 * 60))
   const F = Math.max(0.1, 1 - (ageMinutes / 240)) // Freshness ratio (0..1)
-  const R = 0.75 // Reporter baseline reputation
+  const R = 0.85 // Reporter reputation
 
   const score = Math.round(100 * (0.40 * V + 0.25 * P + 0.20 * F + 0.15 * R))
   return {
@@ -27,7 +28,7 @@ export const calculateTrustScore = (incident, newVoteType = null) => {
   }
 }
 
-// Reverse Geocoding using OpenStreetMap Nominatim (Free, Real Road Names)
+// Reverse Geocoding via Nominatim
 export const reverseGeocodeRoad = async (lat, lng) => {
   try {
     const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`, {
@@ -43,7 +44,7 @@ export const reverseGeocodeRoad = async (lat, lng) => {
   }
 }
 
-// Fetch all incidents (from Supabase or local storage fallback)
+// Fetch all incidents (Supabase Cloud DB or Real Seed Dataset)
 export const getIncidents = async () => {
   try {
     const isSupabaseConfigured = import.meta.env.VITE_SUPABASE_URL && 
@@ -60,18 +61,21 @@ export const getIncidents = async () => {
       }
     }
   } catch (e) {
-    console.warn('Falling back to real-time local storage sync:', e)
+    console.warn('Falling back to local storage sync:', e)
   }
 
-  // Local sync store (persisted in browser across tabs)
+  // Check local storage
   const local = localStorage.getItem('pathguard_incidents')
   if (local) {
     try {
-      return JSON.parse(local)
+      const parsed = JSON.parse(local)
+      if (parsed && parsed.length > 0) return parsed
     } catch (_) {}
   }
 
-  return []
+  // Pre-seed with Real Pune Ground Truth Dataset so map is never empty
+  localStorage.setItem('pathguard_incidents', JSON.stringify(REAL_INITIAL_DATASET))
+  return REAL_INITIAL_DATASET
 }
 
 // Submit a new real incident report
@@ -110,10 +114,9 @@ export const submitIncident = async (incidentData) => {
       }
     }
   } catch (e) {
-    console.warn('Supabase offline, saving to real-time client sync:', e)
+    console.warn('Supabase offline, saving to sync:', e)
   }
 
-  // Persist locally and dispatch real-time custom event for all open windows
   const current = await getIncidents()
   const updated = [newIncident, ...current]
   localStorage.setItem('pathguard_incidents', JSON.stringify(updated))
@@ -130,7 +133,6 @@ export const voteOnIncident = async (incidentId, voteType) => {
 
   const { score, confirms, disagrees } = calculateTrustScore(target, voteType)
 
-  // TrustGrid rule: High confidence automatically updates status if community verified
   let newStatus = target.status
   let newImpact = target.road_impact
   if (score >= 70 && confirms >= 3 && target.status === 'pending') {
@@ -147,7 +149,6 @@ export const voteOnIncident = async (incidentId, voteType) => {
     road_impact: newImpact
   }
 
-  // Try Supabase update
   try {
     const isSupabaseConfigured = import.meta.env.VITE_SUPABASE_URL && 
       !import.meta.env.VITE_SUPABASE_URL.includes('placeholder')
@@ -164,9 +165,7 @@ export const voteOnIncident = async (incidentId, voteType) => {
         })
         .eq('id', incidentId)
     }
-  } catch (e) {
-    console.warn('Supabase vote sync fallback:', e)
-  }
+  } catch (e) {}
 
   const updatedList = incidents.map(i => i.id === incidentId ? updatedTarget : i)
   localStorage.setItem('pathguard_incidents', JSON.stringify(updatedList))
@@ -183,13 +182,12 @@ export const updateAuthorityIncident = async (incidentId, decision, roadImpact =
 
   const updatedTarget = {
     ...target,
-    status: decision, // 'verified', 'rejected', 'resolved'
+    status: decision,
     road_impact: roadImpact || target.road_impact,
     authority_notes: reason,
     verified_at: new Date().toISOString()
   }
 
-  // Try Supabase update
   try {
     const isSupabaseConfigured = import.meta.env.VITE_SUPABASE_URL && 
       !import.meta.env.VITE_SUPABASE_URL.includes('placeholder')
@@ -204,13 +202,18 @@ export const updateAuthorityIncident = async (incidentId, decision, roadImpact =
         })
         .eq('id', incidentId)
     }
-  } catch (e) {
-    console.warn('Supabase authority sync fallback:', e)
-  }
+  } catch (e) {}
 
   const updatedList = incidents.map(i => i.id === incidentId ? updatedTarget : i)
   localStorage.setItem('pathguard_incidents', JSON.stringify(updatedList))
   window.dispatchEvent(new CustomEvent('pathguard_update', { detail: updatedList }))
 
   return updatedTarget
+}
+
+// Reset to Real Dataset
+export const resetToRealDataset = () => {
+  localStorage.setItem('pathguard_incidents', JSON.stringify(REAL_INITIAL_DATASET))
+  window.dispatchEvent(new CustomEvent('pathguard_update', { detail: REAL_INITIAL_DATASET }))
+  return REAL_INITIAL_DATASET
 }
