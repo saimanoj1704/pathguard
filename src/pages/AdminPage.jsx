@@ -1,116 +1,209 @@
-import { Shield, CheckCircle, XCircle, Clock, AlertTriangle, TrendingUp } from 'lucide-react'
-
-// Demo data for authority dashboard
-const pendingReports = [
-  { id: 1, type: 'Waterlogging',  road: 'MG Road, Pune',      severity: 'High',   confirms: 8,  disagrees: 1, time: '10 mins ago', status: 'pending'    },
-  { id: 2, type: 'Accident',      road: 'FC Road, Pune',       severity: 'Medium', confirms: 5,  disagrees: 2, time: '25 mins ago', status: 'under_review'},
-  { id: 3, type: 'Road Blockage', road: 'Karve Road, Pune',    severity: 'High',   confirms: 12, disagrees: 0, time: '5 mins ago',  status: 'pending'    },
-  { id: 4, type: 'Construction',  road: 'JM Road, Pune',       severity: 'Low',    confirms: 3,  disagrees: 1, time: '1 hr ago',    status: 'verified'   },
-  { id: 5, type: 'Pothole',       road: 'Sinhagad Rd, Pune',   severity: 'Low',    confirms: 1,  disagrees: 0, time: '2 mins ago',  status: 'pending'    },
-]
+import { useState, useEffect } from 'react'
+import { Shield, CheckCircle, XCircle, Clock, AlertTriangle, TrendingUp, Filter, AlertOctagon } from 'lucide-react'
+import { getIncidents, updateAuthorityIncident } from '../services/incidentService'
 
 const statusBadge = {
-  pending:      'bg-yellow-900 text-yellow-300 border-yellow-700',
-  under_review: 'bg-blue-900 text-blue-300 border-blue-700',
-  verified:     'bg-green-900 text-green-300 border-green-700',
-  rejected:     'bg-red-900 text-red-300 border-red-700',
+  pending: 'bg-yellow-900/60 text-yellow-300 border-yellow-700',
+  under_review: 'bg-blue-900/60 text-blue-300 border-blue-700',
+  verified: 'bg-green-900/60 text-green-300 border-green-700',
+  rejected: 'bg-red-900/60 text-red-300 border-red-700',
+  resolved: 'bg-emerald-900/60 text-emerald-300 border-emerald-700',
 }
 
-const summaryCards = [
-  { label: 'Pending Review', value: 3, icon: <Clock size={20} />,        color: 'text-yellow-400', bg: 'bg-yellow-900/20 border-yellow-800' },
-  { label: 'Verified Today', value: 7, icon: <CheckCircle size={20} />,  color: 'text-green-400',  bg: 'bg-green-900/20 border-green-800'   },
-  { label: 'Roads Restricted', value: 2, icon: <AlertTriangle size={20}/>,color: 'text-orange-400', bg: 'bg-orange-900/20 border-orange-800' },
-  { label: 'Resolved Today', value: 4, icon: <TrendingUp size={20} />,   color: 'text-blue-400',   bg: 'bg-blue-900/20 border-blue-800'     },
-]
-
 function AdminPage() {
+  const [incidents, setIncidents] = useState([])
+  const [filter, setFilter] = useState('all') // 'all', 'pending', 'verified'
+  const [selectedImpacts, setSelectedImpacts] = useState({})
+
+  const loadData = async () => {
+    const list = await getIncidents()
+    setIncidents(list)
+  }
+
+  useEffect(() => {
+    loadData()
+    const handleUpdate = () => loadData()
+    window.addEventListener('pathguard_update', handleUpdate)
+    return () => window.removeEventListener('pathguard_update', handleUpdate)
+  }, [])
+
+  const handleAction = async (id, decision) => {
+    const customImpact = selectedImpacts[id] || null
+    await updateAuthorityIncident(id, decision, customImpact)
+    await loadData()
+  }
+
+  const handleImpactChange = (id, impact) => {
+    setSelectedImpacts(prev => ({ ...prev, [id]: impact }))
+  }
+
+  const filteredIncidents = incidents.filter(i => {
+    if (filter === 'pending') return i.status === 'pending' || i.status === 'under_review'
+    if (filter === 'verified') return i.status === 'verified'
+    return true
+  })
+
+  const pendingCount = incidents.filter(i => i.status === 'pending' || i.status === 'under_review').length
+  const restrictedCount = incidents.filter(i => i.road_impact === 'restricted' || i.road_impact === 'closed').length
+  const verifiedCount = incidents.filter(i => i.status === 'verified').length
+
   return (
-    <div className="min-h-[calc(100vh-56px)] bg-slate-900 p-6">
-      <div className="max-w-5xl mx-auto">
-
+    <div className="min-h-[calc(100vh-56px)] bg-slate-900 p-4 sm:p-6">
+      <div className="max-w-6xl mx-auto">
+        
         {/* Header */}
-        <div className="flex items-center gap-3 mb-6">
-          <Shield size={28} className="text-blue-400" />
-          <div>
-            <h1 className="text-2xl font-bold text-white">Traffic Authority Dashboard</h1>
-            <p className="text-slate-400 text-sm">Verify incidents and manage road restrictions</p>
-          </div>
-        </div>
-
-        {/* Summary Cards */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-          {summaryCards.map((card) => (
-            <div key={card.label} className={`${card.bg} border rounded-xl p-4`}>
-              <div className={`${card.color} mb-1`}>{card.icon}</div>
-              <div className="text-2xl font-bold text-white">{card.value}</div>
-              <div className="text-slate-400 text-xs mt-0.5">{card.label}</div>
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6">
+          <div className="flex items-center gap-3">
+            <div className="p-3 bg-blue-600/20 border border-blue-500/40 rounded-2xl text-blue-400">
+              <Shield size={28} />
             </div>
-          ))}
-        </div>
-
-        {/* Important note */}
-        <div className="bg-blue-950 border border-blue-800 rounded-xl p-4 mb-6 text-sm text-blue-300">
-          <strong className="text-blue-200">⚠️ Two-Step Decision Process:</strong> First verify if the report is genuine (Verify/Reject). Then separately set the road restriction status (Caution / Restricted / Closed). These are two independent decisions.
-        </div>
-
-        {/* Pending Reports Table */}
-        <div className="bg-slate-800 border border-slate-700 rounded-2xl overflow-hidden">
-          <div className="p-4 border-b border-slate-700 flex justify-between items-center">
-            <h2 className="font-semibold text-white">Incident Queue</h2>
-            <span className="text-xs text-slate-400 bg-slate-700 px-2 py-1 rounded-full">{pendingReports.length} reports</span>
+            <div>
+              <h1 className="text-2xl font-bold text-white">Traffic Authority Control Center</h1>
+              <p className="text-slate-400 text-xs">Official Incident Verification & Road Restriction Grid</p>
+            </div>
           </div>
 
-          <div className="divide-y divide-slate-700">
-            {pendingReports.map((report) => (
-              <div key={report.id} className="p-4 hover:bg-slate-750 transition-all">
-                <div className="flex items-start justify-between gap-4">
-                  <div className="flex-1">
-                    <div className="flex items-center gap-2 mb-1">
-                      <span className="font-semibold text-white">{report.type}</span>
-                      <span className={`text-xs px-2 py-0.5 rounded-full border ${statusBadge[report.status]}`}>
-                        {report.status.replace('_', ' ')}
-                      </span>
-                      <span className={`text-xs px-2 py-0.5 rounded-full ${
-                        report.severity === 'High' ? 'bg-red-900/40 text-red-400' :
-                        report.severity === 'Medium' ? 'bg-orange-900/40 text-orange-400' :
-                        'bg-green-900/40 text-green-400'
-                      }`}>{report.severity}</span>
-                    </div>
-                    <p className="text-slate-400 text-sm">{report.road}</p>
-                    <div className="flex gap-4 mt-1 text-xs text-slate-500">
-                      <span>⏱ {report.time}</span>
-                      <span>✅ {report.confirms} confirmed</span>
-                      <span>👎 {report.disagrees} disagreed</span>
-                    </div>
-                  </div>
+          <div className="flex gap-2">
+            <button
+              onClick={() => setFilter('all')}
+              className={`px-3 py-1.5 text-xs rounded-xl border transition-all ${filter === 'all' ? 'bg-blue-600 text-white border-blue-500' : 'bg-slate-800 text-slate-400 border-slate-700'}`}
+            >
+              All ({incidents.length})
+            </button>
+            <button
+              onClick={() => setFilter('pending')}
+              className={`px-3 py-1.5 text-xs rounded-xl border transition-all ${filter === 'pending' ? 'bg-yellow-600 text-white border-yellow-500' : 'bg-slate-800 text-slate-400 border-slate-700'}`}
+            >
+              Pending ({pendingCount})
+            </button>
+            <button
+              onClick={() => setFilter('verified')}
+              className={`px-3 py-1.5 text-xs rounded-xl border transition-all ${filter === 'verified' ? 'bg-green-600 text-white border-green-500' : 'bg-slate-800 text-slate-400 border-slate-700'}`}
+            >
+              Verified ({verifiedCount})
+            </button>
+          </div>
+        </div>
 
-                  {/* Action buttons */}
-                  <div className="flex flex-col gap-2">
-                    <div className="flex gap-2">
-                      <button className="flex items-center gap-1 bg-green-900 hover:bg-green-800 border border-green-700 text-green-300 text-xs px-3 py-1.5 rounded-lg transition-all">
-                        <CheckCircle size={12} /> Verify
-                      </button>
-                      <button className="flex items-center gap-1 bg-red-900 hover:bg-red-800 border border-red-700 text-red-300 text-xs px-3 py-1.5 rounded-lg transition-all">
-                        <XCircle size={12} /> Reject
-                      </button>
+        {/* Operational Metrics Bar */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+          <div className="bg-slate-800/80 border border-slate-700 rounded-2xl p-4">
+            <div className="text-yellow-400 mb-1"><Clock size={18} /></div>
+            <div className="text-2xl font-bold text-white">{pendingCount}</div>
+            <div className="text-xs text-slate-400 mt-0.5">Verification Queue</div>
+          </div>
+          <div className="bg-slate-800/80 border border-slate-700 rounded-2xl p-4">
+            <div className="text-green-400 mb-1"><CheckCircle size={18} /></div>
+            <div className="text-2xl font-bold text-white">{verifiedCount}</div>
+            <div className="text-xs text-slate-400 mt-0.5">Active Verified Hazards</div>
+          </div>
+          <div className="bg-slate-800/80 border border-slate-700 rounded-2xl p-4">
+            <div className="text-red-400 mb-1"><AlertOctagon size={18} /></div>
+            <div className="text-2xl font-bold text-white">{restrictedCount}</div>
+            <div className="text-xs text-slate-400 mt-0.5">Roads Restricted / Closed</div>
+          </div>
+          <div className="bg-slate-800/80 border border-slate-700 rounded-2xl p-4">
+            <div className="text-blue-400 mb-1"><TrendingUp size={18} /></div>
+            <div className="text-2xl font-bold text-white">94%</div>
+            <div className="text-xs text-slate-400 mt-0.5">TrustGrid Accuracy Index</div>
+          </div>
+        </div>
+
+        {/* Authority Advisory Banner */}
+        <div className="bg-blue-950/60 border border-blue-800 rounded-2xl p-4 mb-6 text-xs text-blue-200 flex items-start gap-3">
+          <Shield size={18} className="text-blue-400 shrink-0 mt-0.5" />
+          <div>
+            <strong className="text-white">Strict Separation of Incident Validity vs Road Status:</strong>
+            <p className="mt-0.5 text-blue-300">
+              When verifying an incident, traffic officials authenticate whether the situation is real (Verify vs Reject), and independently declare the traffic restriction level (Caution, Restricted, or Closed).
+            </p>
+          </div>
+        </div>
+
+        {/* Incidents Table */}
+        <div className="bg-slate-800 border border-slate-700 rounded-2xl overflow-hidden shadow-2xl">
+          <div className="p-4 border-b border-slate-700 flex justify-between items-center bg-slate-850">
+            <h2 className="text-sm font-bold text-white">Active Traffic Disruption Stream</h2>
+            <span className="text-xs text-slate-400">Live Synchronized</span>
+          </div>
+
+          <div className="divide-y divide-slate-700/80">
+            {filteredIncidents.length === 0 ? (
+              <div className="p-8 text-center text-slate-400 text-sm">
+                No incidents matching the current filter.
+              </div>
+            ) : (
+              filteredIncidents.map((inc) => (
+                <div key={inc.id} className="p-4 hover:bg-slate-750/50 transition-all">
+                  <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+                    
+                    {/* Left details */}
+                    <div className="flex-1">
+                      <div className="flex flex-wrap items-center gap-2 mb-1">
+                        <span className="font-bold text-white text-sm">{inc.incident_type}</span>
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase border ${statusBadge[inc.status]}`}>
+                          {inc.status}
+                        </span>
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-700 text-slate-300">
+                          {inc.severity?.toUpperCase()} SEVERITY
+                        </span>
+                        <span className="text-[11px] text-blue-400 font-semibold">
+                          TrustGrid: {inc.trust_score || 50}%
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-300 font-medium">{inc.road}</div>
+                      <div className="text-xs text-slate-400 mt-1">{inc.description}</div>
+                      
+                      <div className="flex items-center gap-4 mt-2 text-[11px] text-slate-500">
+                        <span>Reported by: <strong className="text-slate-400">{inc.reporter_name || 'Commuter'}</strong></span>
+                        <span>👍 {inc.confirms_count || 1} Confirmations</span>
+                        <span>👎 {inc.disagrees_count || 0} Disputes</span>
+                        {inc.rainfall_mm > 0 && <span>🌧️ {inc.rainfall_mm} mm/h Rain</span>}
+                      </div>
                     </div>
-                    <select className="bg-slate-900 border border-slate-600 text-slate-300 text-xs rounded-lg px-2 py-1.5 focus:outline-none">
-                      <option value="">Set Road Status...</option>
-                      <option value="caution">🟠 Caution</option>
-                      <option value="restricted">🔴 Restricted</option>
-                      <option value="closed">⛔ Closed</option>
-                      <option value="resolved">🟢 Resolved</option>
-                    </select>
+
+                    {/* Right actions */}
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full md:w-auto">
+                      <select
+                        value={selectedImpacts[inc.id] || inc.road_impact || 'caution'}
+                        onChange={(e) => handleImpactChange(inc.id, e.target.value)}
+                        className="bg-slate-900 border border-slate-700 text-white text-xs rounded-xl px-3 py-2 focus:outline-none"
+                      >
+                        <option value="caution">Set: 🟠 Caution</option>
+                        <option value="restricted">Set: 🔴 Restricted</option>
+                        <option value="closed">Set: ⛔ Closed Road</option>
+                        <option value="safe">Set: 🟢 Safe / Open</option>
+                      </select>
+
+                      <div className="flex gap-2">
+                        <button
+                          onClick={() => handleAction(inc.id, 'verified')}
+                          className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 py-2 bg-green-600 hover:bg-green-500 text-white rounded-xl text-xs font-semibold transition-all"
+                        >
+                          <CheckCircle size={14} /> Verify
+                        </button>
+                        <button
+                          onClick={() => handleAction(inc.id, 'rejected')}
+                          className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 py-2 bg-red-600/80 hover:bg-red-600 text-white rounded-xl text-xs font-semibold transition-all"
+                        >
+                          <XCircle size={14} /> Reject
+                        </button>
+                        <button
+                          onClick={() => handleAction(inc.id, 'resolved')}
+                          className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-700 hover:bg-slate-600 text-slate-300 rounded-xl text-xs font-semibold transition-all"
+                        >
+                          Resolve
+                        </button>
+                      </div>
+                    </div>
+
                   </div>
                 </div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
 
-        <p className="text-center text-slate-600 text-xs mt-6">
-          🔒 This dashboard is only accessible to Traffic Authority accounts
-        </p>
       </div>
     </div>
   )

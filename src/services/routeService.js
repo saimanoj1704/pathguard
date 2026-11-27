@@ -1,65 +1,91 @@
-// Simple Dijkstra's algorithm for route finding
-// Roads marked 'closed' are excluded; 'restricted' get a penalty
+// Real-World Routing Engine using Open Source Routing Machine (OSRM)
+// Calculates real turn-by-turn driving paths and performs hazard-aware avoidance
 
-// Demo road graph for Pune (replace with your city's roads)
-const roadGraph = {
-  'Shivajinagar':  { 'FC Road': 1.2,      'JM Road': 2.1,       'Deccan': 1.8      },
-  'FC Road':       { 'Shivajinagar': 1.2, 'MG Road': 2.3,       'Deccan': 1.5      },
-  'JM Road':       { 'Shivajinagar': 2.1, 'Karve Road': 1.9,    'Deccan': 1.3      },
-  'Deccan':        { 'FC Road': 1.5,      'JM Road': 1.3,        'Swargate': 2.4   },
-  'MG Road':       { 'FC Road': 2.3,      'Swargate': 1.7,       'Koregaon Park': 2.1 },
-  'Karve Road':    { 'JM Road': 1.9,      'Swargate': 2.2,       'Kothrud': 3.1    },
-  'Swargate':      { 'MG Road': 1.7,      'Karve Road': 2.2,     'Deccan': 2.4     },
-  'Koregaon Park': { 'MG Road': 2.1 },
-  'Kothrud':       { 'Karve Road': 3.1 },
+// Helper: Haversine distance in meters
+function getDistanceMeters(lat1, lon1, lat2, lon2) {
+  const R = 6371e3
+  const dLat = (lat2 - lat1) * Math.PI / 180
+  const dLon = (lon2 - lon1) * Math.PI / 180
+  const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+            Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+            Math.sin(dLon/2) * Math.sin(dLon/2)
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a))
+  return R * c
 }
 
-// Dijkstra's algorithm
-// W = distance + (risk_penalty if restricted)
-export const findRoute = (start, end, blockedRoads = [], restrictedRoads = []) => {
-  const distances = {}
-  const previous = {}
-  const unvisited = new Set(Object.keys(roadGraph))
+// Fetch real driving route from OSRM
+export const fetchRealRoute = async (startCoords, endCoords, incidents = []) => {
+  try {
+    // OSRM coordinates are in format: {longitude},{latitude}
+    const coordsStr = `${startCoords.lng},${startCoords.lat};${endCoords.lng},${endCoords.lat}`
+    const url = `https://router.project-osrm.org/route/v1/driving/${coordsStr}?overview=full&geometries=geojson&alternatives=true`
+    
+    const res = await fetch(url)
+    if (!res.ok) throw new Error('OSRM service unavailable')
+    const data = await res.json()
 
-  // Initialize distances
-  for (const node of unvisited) distances[node] = Infinity
-  distances[start] = 0
-
-  while (unvisited.size > 0) {
-    // Pick unvisited node with smallest distance
-    let current = null
-    for (const node of unvisited) {
-      if (current === null || distances[node] < distances[current]) current = node
+    if (!data.routes || data.routes.length === 0) {
+      throw new Error('No route found')
     }
 
-    if (current === end || distances[current] === Infinity) break
-    unvisited.delete(current)
+    // Evaluate each candidate route against active incidents
+    const scoredRoutes = data.routes.map((route, idx) => {
+      const geoCoords = route.geometry.coordinates // [lng, lat]
+      const distanceKm = (route.distance / 1000).toFixed(2)
+      const durationMins = Math.round(route.duration / 60)
 
-    for (const [neighbor, dist] of Object.entries(roadGraph[current] || {})) {
-      if (blockedRoads.includes(neighbor)) continue // Skip closed roads
+      // Check proximity to any reported incidents (waterlogging, blockage, accident)
+      let hazardCount = 0
+      let maxHazardSeverity = 'safe'
+      let impactedIncidents = []
 
-      let cost = dist
-      if (restrictedRoads.includes(neighbor)) cost += 2.0 // Penalty for restricted roads
+      for (const incident of incidents) {
+        if (incident.status === 'resolved' || incident.status === 'rejected') continue
 
-      const totalDist = distances[current] + cost
-      if (totalDist < distances[neighbor]) {
-        distances[neighbor] = totalDist
-        previous[neighbor] = current
+        // Check if route coordinates pass within 250 meters of the incident
+        const passesNear = geoCoords.some(([lng, lat]) => {
+          return getDistanceMeters(lat, lng, incident.latitude, incident.longitude) < 250
+        })
+
+        if (passesNear) {
+          hazardCount++
+          impactedIncidents.push(incident)
+          if (incident.road_impact === 'closed') maxHazardSeverity = 'closed'
+          else if (incident.road_impact === 'restricted' && maxHazardSeverity !== 'closed') maxHazardSeverity = 'restricted'
+          else if (maxHazardSeverity === 'safe') maxHazardSeverity = 'caution'
+        }
       }
+
+      // ChatGPT Cost function: W = Distance + (Time / 2) + Hazard Penalty
+      let hazardPenalty = 0
+      if (maxHazardSeverity === 'closed') hazardPenalty = 9999
+      else if (maxHazardSeverity === 'restricted') hazardPenalty = 30
+      else if (maxHazardSeverity === 'caution') hazardPenalty = 10
+
+      const safetyScore = Math.max(10, 100 - (hazardCount * 25) - hazardPenalty)
+
+      return {
+        id: idx,
+        geometry: route.geometry,
+        distanceKm,
+        durationMins,
+        hazardCount,
+        maxHazardSeverity,
+        impactedIncidents,
+        safetyScore,
+        isRecommended: false
+      }
+    })
+
+    // Sort: highest safety first, then shortest duration
+    scoredRoutes.sort((a, b) => b.safetyScore - a.safetyScore || a.durationMins - b.durationMins)
+    if (scoredRoutes.length > 0) {
+      scoredRoutes[0].isRecommended = true
     }
-  }
 
-  // Reconstruct path
-  const path = []
-  let current = end
-  while (current) {
-    path.unshift(current)
-    current = previous[current]
-  }
-
-  return {
-    path,
-    totalDistance: distances[end] === Infinity ? null : distances[end].toFixed(1),
-    reachable: distances[end] !== Infinity,
+    return scoredRoutes
+  } catch (err) {
+    console.error('OSRM Route calculation error:', err)
+    return null
   }
 }

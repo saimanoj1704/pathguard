@@ -1,5 +1,10 @@
-import { useState } from 'react'
-import { AlertTriangle, MapPin, Send, CheckCircle } from 'lucide-react'
+import { useState, useEffect } from 'react'
+import { AlertTriangle, MapPin, Send, CheckCircle, CloudRain, Navigation } from 'lucide-react'
+import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet'
+import 'leaflet/dist/leaflet.css'
+import L from 'leaflet'
+import { submitIncident, reverseGeocodeRoad } from '../services/incidentService'
+import { fetchLiveWeather } from '../services/weatherService'
 
 const incidentTypes = [
   'Waterlogging',
@@ -10,51 +15,116 @@ const incidentTypes = [
   'Pothole / Damaged Road',
 ]
 
+const pinIcon = new L.DivIcon({
+  className: '',
+  html: `<div style="width:20px; height:20px; border-radius:50%; background:#ef4444; border:3px solid white; box-shadow:0 0 10px #ef4444;"></div>`,
+  iconSize: [20, 20],
+  iconAnchor: [10, 10],
+})
+
+// Sub-component to pick point on mini-map
+function LocationPicker({ position, onPick }) {
+  useMapEvents({
+    click: (e) => {
+      onPick(e.latlng.lat, e.latlng.lng)
+    }
+  })
+  return position ? <Marker position={[position.lat, position.lng]} icon={pinIcon} /> : null
+}
+
 function ReportPage() {
   const [form, setForm] = useState({
-    type: '',
+    reporter_name: '',
+    incident_type: 'Waterlogging',
     severity: 'medium',
-    description: '',
     road: '',
-    lat: '',
-    lng: '',
+    description: '',
+    latitude: 18.5204,
+    longitude: 73.8567,
+    rainfall_mm: 0,
   })
-  const [submitted, setSubmitted] = useState(false)
-  const [locating, setLocating] = useState(false)
 
-  const getLocation = () => {
-    setLocating(true)
+  const [loadingLoc, setLoadingLoc] = useState(false)
+  const [submitted, setSubmitted] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [liveWeather, setLiveWeather] = useState(null)
+
+  // Auto-fetch user's GPS on mount
+  useEffect(() => {
+    if (navigator.geolocation) {
+      handleAutoGPS()
+    }
+  }, [])
+
+  const handleAutoGPS = () => {
+    setLoadingLoc(true)
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setForm(f => ({ ...f, lat: pos.coords.latitude.toFixed(5), lng: pos.coords.longitude.toFixed(5) }))
-        setLocating(false)
+      async (pos) => {
+        const lat = pos.coords.latitude
+        const lng = pos.coords.longitude
+        const road = await reverseGeocodeRoad(lat, lng)
+        const weather = await fetchLiveWeather(lat, lng)
+
+        setLiveWeather(weather)
+        setForm(f => ({
+          ...f,
+          latitude: lat,
+          longitude: lng,
+          road,
+          rainfall_mm: weather.rain_mm
+        }))
+        setLoadingLoc(false)
       },
       () => {
-        alert('Could not get location. Please type the road name manually.')
-        setLocating(false)
+        setLoadingLoc(false)
       }
     )
   }
 
-  const handleSubmit = (e) => {
+  const handleMapPick = async (lat, lng) => {
+    const road = await reverseGeocodeRoad(lat, lng)
+    const weather = await fetchLiveWeather(lat, lng)
+    setLiveWeather(weather)
+    setForm(f => ({
+      ...f,
+      latitude: lat,
+      longitude: lng,
+      road,
+      rainfall_mm: weather.rain_mm
+    }))
+  }
+
+  const handleSubmit = async (e) => {
     e.preventDefault()
-    if (!form.type || !form.description || !form.road) {
-      alert('Please fill in all required fields!')
+    if (!form.road || !form.description) {
+      alert('Please provide road name and a short description!')
       return
     }
-    // TODO: Save to Supabase in Phase 3
-    console.log('Report submitted:', form)
+
+    setSubmitting(true)
+    await submitIncident(form)
+    setSubmitting(false)
     setSubmitted(true)
   }
 
   if (submitted) {
     return (
-      <div className="min-h-[calc(100vh-56px)] flex items-center justify-center bg-slate-900">
-        <div className="text-center bg-slate-800 border border-green-700 rounded-2xl p-10 max-w-md">
+      <div className="min-h-[calc(100vh-56px)] flex items-center justify-center bg-slate-900 px-4">
+        <div className="text-center bg-slate-800 border border-green-700/60 rounded-3xl p-8 max-w-md shadow-2xl">
           <CheckCircle size={56} className="text-green-400 mx-auto mb-4" />
-          <h2 className="text-2xl font-bold text-white mb-2">Report Submitted!</h2>
-          <p className="text-slate-400 mb-6">Your report is now <strong className="text-purple-400">Unverified</strong>. The community will confirm it, and traffic authorities will review it.</p>
-          <button onClick={() => setSubmitted(false)} className="bg-blue-600 hover:bg-blue-500 text-white px-6 py-2 rounded-xl font-medium transition-all">
+          <h2 className="text-2xl font-bold text-white mb-2">Road Report Transmitted!</h2>
+          <p className="text-slate-300 text-sm mb-4 leading-relaxed">
+            Your report at <strong className="text-blue-400">{form.road}</strong> has been logged to the real-time road intelligence network.
+          </p>
+          <div className="bg-slate-900/80 p-3 rounded-xl border border-slate-700 text-xs text-slate-400 mb-6 text-left space-y-1">
+            <div>• Initial Status: <span className="text-yellow-400 font-semibold">Caution</span></div>
+            <div>• TrustGrid Baseline: <span className="text-blue-400 font-semibold">55% Confidence</span></div>
+            <div>• Open-Meteo Rainfall: <span className="text-blue-300 font-semibold">{form.rainfall_mm} mm/h</span></div>
+          </div>
+          <button
+            onClick={() => setSubmitted(false)}
+            className="w-full bg-blue-600 hover:bg-blue-500 text-white py-3 rounded-xl font-bold transition-all"
+          >
             Submit Another Report
           </button>
         </div>
@@ -63,112 +133,157 @@ function ReportPage() {
   }
 
   return (
-    <div className="min-h-[calc(100vh-56px)] bg-slate-900 py-10 px-4">
-      <div className="max-w-xl mx-auto">
-        <div className="flex items-center gap-3 mb-6">
-          <AlertTriangle size={28} className="text-orange-400" />
-          <div>
-            <h1 className="text-2xl font-bold text-white">Report a Road Issue</h1>
-            <p className="text-slate-400 text-sm">Help your community by reporting road problems</p>
+    <div className="min-h-[calc(100vh-56px)] bg-slate-900 py-8 px-4 sm:px-6">
+      <div className="max-w-4xl mx-auto">
+        
+        {/* Header */}
+        <div className="flex items-center justify-between mb-6">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 bg-orange-500/10 border border-orange-500/30 rounded-xl text-orange-400">
+              <AlertTriangle size={24} />
+            </div>
+            <div>
+              <h1 className="text-2xl font-bold text-white">Broadcast Road Incident</h1>
+              <p className="text-slate-400 text-xs">Community-powered alert system — real-time verification loop</p>
+            </div>
           </div>
+
+          <button
+            type="button"
+            onClick={handleAutoGPS}
+            disabled={loadingLoc}
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-blue-900/40 border border-blue-600 hover:bg-blue-800 text-blue-300 rounded-xl text-xs font-semibold transition-all"
+          >
+            <Navigation size={13} className={loadingLoc ? 'animate-spin' : ''} />
+            {loadingLoc ? 'Detecting Location...' : 'Use My GPS'}
+          </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="bg-slate-800 border border-slate-700 rounded-2xl p-6 space-y-5">
-
-          {/* Issue Type */}
-          <div>
-            <label className="block text-sm font-medium text-slate-300 mb-2">Issue Type *</label>
-            <select
-              value={form.type}
-              onChange={e => setForm(f => ({ ...f, type: e.target.value }))}
-              className="w-full bg-slate-900 border border-slate-600 text-white rounded-xl px-4 py-3 focus:outline-none focus:border-blue-500"
-            >
-              <option value="">Select issue type...</option>
-              {incidentTypes.map(t => <option key={t} value={t}>{t}</option>)}
-            </select>
-          </div>
-
-          {/* Severity */}
-          <div>
-            <label className="block text-sm font-medium text-slate-300 mb-2">Severity *</label>
-            <div className="flex gap-3">
-              {['low', 'medium', 'high'].map(sev => (
-                <button
-                  key={sev}
-                  type="button"
-                  onClick={() => setForm(f => ({ ...f, severity: sev }))}
-                  className={`flex-1 py-2 rounded-xl text-sm font-medium border capitalize transition-all
-                    ${form.severity === sev
-                      ? sev === 'high' ? 'bg-red-600 border-red-500 text-white'
-                        : sev === 'medium' ? 'bg-orange-600 border-orange-500 text-white'
-                        : 'bg-green-700 border-green-500 text-white'
-                      : 'bg-slate-900 border-slate-600 text-slate-300 hover:border-slate-400'
-                    }`}
-                >
-                  {sev}
-                </button>
-              ))}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          
+          {/* Form */}
+          <form onSubmit={handleSubmit} className="bg-slate-800 border border-slate-700 rounded-2xl p-6 space-y-4">
+            
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-1.5">Your Name / Handle</label>
+              <input
+                type="text"
+                placeholder="e.g. Commuter Rohan or Anonymous"
+                value={form.reporter_name}
+                onChange={e => setForm(f => ({ ...f, reporter_name: e.target.value }))}
+                className="w-full bg-slate-900 border border-slate-700 text-white rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-blue-500"
+              />
             </div>
-          </div>
 
-          {/* Road Name */}
-          <div>
-            <label className="block text-sm font-medium text-slate-300 mb-2">Road / Location Name *</label>
-            <input
-              type="text"
-              placeholder="e.g. MG Road near Brigade signal"
-              value={form.road}
-              onChange={e => setForm(f => ({ ...f, road: e.target.value }))}
-              className="w-full bg-slate-900 border border-slate-600 text-white rounded-xl px-4 py-3 focus:outline-none focus:border-blue-500 placeholder-slate-500"
-            />
-          </div>
-
-          {/* GPS Location */}
-          <div>
-            <label className="block text-sm font-medium text-slate-300 mb-2">GPS Location</label>
-            <div className="flex gap-3">
-              <button
-                type="button"
-                onClick={getLocation}
-                disabled={locating}
-                className="flex items-center gap-2 bg-blue-900 border border-blue-700 text-blue-300 px-4 py-2.5 rounded-xl text-sm hover:bg-blue-800 transition-all disabled:opacity-50"
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-1.5">Disruption Type *</label>
+              <select
+                value={form.incident_type}
+                onChange={e => setForm(f => ({ ...f, incident_type: e.target.value }))}
+                className="w-full bg-slate-900 border border-slate-700 text-white rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-blue-500"
               >
-                <MapPin size={16} />
-                {locating ? 'Getting location...' : 'Auto-detect GPS'}
-              </button>
-              {form.lat && (
-                <span className="text-green-400 text-sm flex items-center gap-1">
-                  ✅ {form.lat}, {form.lng}
-                </span>
-              )}
+                {incidentTypes.map(t => <option key={t} value={t}>{t}</option>)}
+              </select>
             </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-1.5">Severity Level</label>
+              <div className="grid grid-cols-3 gap-2">
+                {['low', 'medium', 'high'].map(sev => (
+                  <button
+                    key={sev}
+                    type="button"
+                    onClick={() => setForm(f => ({ ...f, severity: sev }))}
+                    className={`py-2 rounded-xl text-xs font-bold uppercase tracking-wider border transition-all ${
+                      form.severity === sev
+                        ? sev === 'high' ? 'bg-red-600 border-red-500 text-white shadow-lg shadow-red-900/30'
+                          : sev === 'medium' ? 'bg-orange-600 border-orange-500 text-white shadow-lg shadow-orange-900/30'
+                          : 'bg-green-600 border-green-500 text-white'
+                        : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {sev}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-1.5">Road / Area Name *</label>
+              <input
+                type="text"
+                required
+                placeholder="Auto-detected or enter road name"
+                value={form.road}
+                onChange={e => setForm(f => ({ ...f, road: e.target.value }))}
+                className="w-full bg-slate-900 border border-slate-700 text-white rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-blue-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-1.5">Ground Description *</label>
+              <textarea
+                rows={3}
+                required
+                placeholder="e.g. Waterlogged 2 feet deep near underpass; 2-wheelers cannot cross."
+                value={form.description}
+                onChange={e => setForm(f => ({ ...f, description: e.target.value }))}
+                className="w-full bg-slate-900 border border-slate-700 text-white rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-blue-500 resize-none"
+              />
+            </div>
+
+            {liveWeather && (
+              <div className="p-3 bg-blue-950/40 border border-blue-800/60 rounded-xl flex items-center justify-between text-xs">
+                <span className="text-blue-300 flex items-center gap-1.5">
+                  <CloudRain size={14} /> Open-Meteo Precipitation:
+                </span>
+                <span className="font-bold text-white">{liveWeather.rain_mm} mm/h ({liveWeather.floodRisk})</span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full py-3 bg-orange-600 hover:bg-orange-500 disabled:opacity-50 text-white font-bold rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-orange-900/30 transition-all"
+            >
+              <Send size={16} />
+              {submitting ? 'Broadcasting...' : 'Broadcast to Community & Authorities'}
+            </button>
+          </form>
+
+          {/* Interactive Map Point Picker */}
+          <div className="bg-slate-800 border border-slate-700 rounded-2xl p-4 flex flex-col h-[480px]">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1">
+                <MapPin size={13} className="text-red-400" /> Tap on Map to Pin Exact Road
+              </span>
+              <span className="text-[11px] text-slate-400">
+                {form.latitude.toFixed(4)}, {form.longitude.toFixed(4)}
+              </span>
+            </div>
+
+            <div className="flex-1 rounded-xl overflow-hidden border border-slate-700">
+              <MapContainer
+                center={[form.latitude, form.longitude]}
+                zoom={14}
+                style={{ height: '100%', width: '100%' }}
+              >
+                <TileLayer
+                  attribution='&copy; OpenStreetMap'
+                  url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                />
+                <LocationPicker
+                  position={{ lat: form.latitude, lng: form.longitude }}
+                  onPick={handleMapPick}
+                />
+              </MapContainer>
+            </div>
+            
+            <p className="text-[11px] text-slate-400 mt-2 text-center">
+              Click anywhere on a street to automatically extract the street name and coordinates!
+            </p>
           </div>
-
-          {/* Description */}
-          <div>
-            <label className="block text-sm font-medium text-slate-300 mb-2">Description *</label>
-            <textarea
-              rows={3}
-              placeholder="Describe what happened — e.g. '2 feet of water on the road, vehicles stuck'"
-              value={form.description}
-              onChange={e => setForm(f => ({ ...f, description: e.target.value }))}
-              className="w-full bg-slate-900 border border-slate-600 text-white rounded-xl px-4 py-3 focus:outline-none focus:border-blue-500 placeholder-slate-500 resize-none"
-            />
-          </div>
-
-          {/* Submit */}
-          <button
-            type="submit"
-            className="w-full flex items-center justify-center gap-2 bg-orange-600 hover:bg-orange-500 text-white py-3 rounded-xl font-semibold transition-all"
-          >
-            <Send size={18} />
-            Submit Report
-          </button>
-        </form>
-
-        <p className="text-center text-slate-500 text-xs mt-4">
-          Your report will be reviewed by the community and traffic authorities before affecting road status.
-        </p>
+        </div>
       </div>
     </div>
   )
