@@ -1,5 +1,5 @@
 import { supabase } from '../lib/supabaseClient'
-import { REAL_INITIAL_DATASET } from './realDataset'
+import { VELLORE_REAL_DATASET } from './velloreDataset'
 
 // TrustGrid Confidence Score calculation:
 // C = 100 * (0.40*V + 0.25*P + 0.20*F + 0.15*R)
@@ -11,14 +11,13 @@ export const calculateTrustScore = (incident, newVoteType = null) => {
   if (newVoteType === 'disagree') disagrees += 1
 
   const total = confirms + disagrees
-  const V = total > 0 ? (confirms / total) : 0.5 // Verification ratio
-  const P = 0.95 // Proximity weight
+  const V = total > 0 ? (confirms / total) : 0.5
+  const P = 0.95
 
-  // Freshness decay over 4 hours
   const ageMs = Date.now() - new Date(incident.created_at || Date.now()).getTime()
   const ageMinutes = Math.max(0, ageMs / (1000 * 60))
-  const F = Math.max(0.1, 1 - (ageMinutes / 240)) // Freshness ratio (0..1)
-  const R = 0.85 // Reporter reputation
+  const F = Math.max(0.1, 1 - (ageMinutes / 240))
+  const R = 0.85
 
   const score = Math.round(100 * (0.40 * V + 0.25 * P + 0.20 * F + 0.15 * R))
   return {
@@ -44,7 +43,7 @@ export const reverseGeocodeRoad = async (lat, lng) => {
   }
 }
 
-// Fetch all incidents (Supabase Cloud DB or Real Seed Dataset)
+// Fetch all incidents (Supabase Cloud DB or Real Vellore Seed Dataset)
 export const getIncidents = async () => {
   try {
     const isSupabaseConfigured = import.meta.env.VITE_SUPABASE_URL && 
@@ -73,9 +72,9 @@ export const getIncidents = async () => {
     } catch (_) {}
   }
 
-  // Pre-seed with Real Pune Ground Truth Dataset so map is never empty
-  localStorage.setItem('pathguard_incidents', JSON.stringify(REAL_INITIAL_DATASET))
-  return REAL_INITIAL_DATASET
+  // Pre-seed with Real Vellore Ground Truth Dataset
+  localStorage.setItem('pathguard_incidents', JSON.stringify(VELLORE_REAL_DATASET))
+  return VELLORE_REAL_DATASET
 }
 
 // Submit a new real incident report
@@ -98,7 +97,6 @@ export const submitIncident = async (incidentData) => {
     created_at: new Date().toISOString()
   }
 
-  // Attempt Supabase insert
   try {
     const isSupabaseConfigured = import.meta.env.VITE_SUPABASE_URL && 
       !import.meta.env.VITE_SUPABASE_URL.includes('placeholder')
@@ -211,9 +209,9 @@ export const updateAuthorityIncident = async (incidentId, decision, roadImpact =
   return updatedTarget
 }
 
-// Reset to Real Dataset
+// Reset to Real Vellore Dataset
 export const resetToRealDataset = () => {
-  localStorage.setItem('pathguard_incidents', JSON.stringify(REAL_INITIAL_DATASET))
-  window.dispatchEvent(new CustomEvent('pathguard_update', { detail: REAL_INITIAL_DATASET }))
-  return REAL_INITIAL_DATASET
+  localStorage.setItem('pathguard_incidents', JSON.stringify(VELLORE_REAL_DATASET))
+  window.dispatchEvent(new CustomEvent('pathguard_update', { detail: VELLORE_REAL_DATASET }))
+  return VELLORE_REAL_DATASET
 }

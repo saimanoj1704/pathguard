@@ -1,10 +1,11 @@
 import { useState, useEffect } from 'react'
 import { AlertTriangle, MapPin, Send, CheckCircle, CloudRain, Navigation } from 'lucide-react'
-import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet'
+import { MapContainer, TileLayer, Marker, useMapEvents, useMap } from 'react-leaflet'
 import 'leaflet/dist/leaflet.css'
 import L from 'leaflet'
 import { submitIncident, reverseGeocodeRoad } from '../services/incidentService'
 import { fetchLiveWeather } from '../services/weatherService'
+import { getLiveUserCoordinates, VELLORE_DEFAULT } from '../services/locationService'
 
 const incidentTypes = [
   'Waterlogging',
@@ -22,14 +23,21 @@ const pinIcon = new L.DivIcon({
   iconAnchor: [10, 10],
 })
 
-// Sub-component to pick point on mini-map
 function LocationPicker({ position, onPick }) {
   useMapEvents({
-    click: (e) => {
-      onPick(e.latlng.lat, e.latlng.lng)
-    }
+    click: (e) => onPick(e.latlng.lat, e.latlng.lng)
   })
   return position ? <Marker position={[position.lat, position.lng]} icon={pinIcon} /> : null
+}
+
+function MapFlyTo({ position }) {
+  const map = useMap()
+  useEffect(() => {
+    if (position && position.lat && position.lng) {
+      map.flyTo([position.lat, position.lng], 14, { animate: true })
+    }
+  }, [position, map])
+  return null
 }
 
 function ReportPage() {
@@ -37,10 +45,10 @@ function ReportPage() {
     reporter_name: '',
     incident_type: 'Waterlogging',
     severity: 'medium',
-    road: '',
+    road: 'Katpadi Railway Underbridge, Vellore',
     description: '',
-    latitude: 18.5204,
-    longitude: 73.8567,
+    latitude: VELLORE_DEFAULT.lat,
+    longitude: VELLORE_DEFAULT.lng,
     rainfall_mm: 0,
   })
 
@@ -49,36 +57,25 @@ function ReportPage() {
   const [submitting, setSubmitting] = useState(false)
   const [liveWeather, setLiveWeather] = useState(null)
 
-  // Auto-fetch user's GPS on mount
   useEffect(() => {
-    if (navigator.geolocation) {
-      handleAutoGPS()
-    }
+    handleAutoGPS()
   }, [])
 
-  const handleAutoGPS = () => {
+  const handleAutoGPS = async () => {
     setLoadingLoc(true)
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const lat = pos.coords.latitude
-        const lng = pos.coords.longitude
-        const road = await reverseGeocodeRoad(lat, lng)
-        const weather = await fetchLiveWeather(lat, lng)
+    const loc = await getLiveUserCoordinates()
+    const road = await reverseGeocodeRoad(loc.lat, loc.lng)
+    const weather = await fetchLiveWeather(loc.lat, loc.lng)
 
-        setLiveWeather(weather)
-        setForm(f => ({
-          ...f,
-          latitude: lat,
-          longitude: lng,
-          road,
-          rainfall_mm: weather.rain_mm
-        }))
-        setLoadingLoc(false)
-      },
-      () => {
-        setLoadingLoc(false)
-      }
-    )
+    setLiveWeather(weather)
+    setForm(f => ({
+      ...f,
+      latitude: loc.lat,
+      longitude: loc.lng,
+      road: road || 'Vellore, Tamil Nadu',
+      rainfall_mm: weather.rain_mm
+    }))
+    setLoadingLoc(false)
   }
 
   const handleMapPick = async (lat, lng) => {
@@ -144,7 +141,7 @@ function ReportPage() {
             </div>
             <div>
               <h1 className="text-2xl font-bold text-white">Broadcast Road Incident</h1>
-              <p className="text-slate-400 text-xs">Community-powered alert system — real-time verification loop</p>
+              <p className="text-slate-400 text-xs">Vellore Smart Road Intelligence Network</p>
             </div>
           </div>
 
@@ -168,7 +165,7 @@ function ReportPage() {
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-1.5">Your Name / Handle</label>
               <input
                 type="text"
-                placeholder="e.g. Commuter Rohan or Anonymous"
+                placeholder="e.g. Commuter Manoj or Anonymous"
                 value={form.reporter_name}
                 onChange={e => setForm(f => ({ ...f, reporter_name: e.target.value }))}
                 className="w-full bg-slate-900 border border-slate-700 text-white rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-blue-500"
@@ -225,7 +222,7 @@ function ReportPage() {
               <textarea
                 rows={3}
                 required
-                placeholder="e.g. Waterlogged 2 feet deep near underpass; 2-wheelers cannot cross."
+                placeholder="e.g. Katpadi subway flooded; light motor vehicles cannot cross."
                 value={form.description}
                 onChange={e => setForm(f => ({ ...f, description: e.target.value }))}
                 className="w-full bg-slate-900 border border-slate-700 text-white rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-blue-500 resize-none"
@@ -235,7 +232,7 @@ function ReportPage() {
             {liveWeather && (
               <div className="p-3 bg-blue-950/40 border border-blue-800/60 rounded-xl flex items-center justify-between text-xs">
                 <span className="text-blue-300 flex items-center gap-1.5">
-                  <CloudRain size={14} /> Open-Meteo Precipitation:
+                  <CloudRain size={14} /> Open-Meteo Precipitation (Vellore):
                 </span>
                 <span className="font-bold text-white">{liveWeather.rain_mm} mm/h ({liveWeather.floodRisk})</span>
               </div>
@@ -272,6 +269,7 @@ function ReportPage() {
                   attribution='&copy; OpenStreetMap'
                   url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
                 />
+                <MapFlyTo position={{ lat: form.latitude, lng: form.longitude }} />
                 <LocationPicker
                   position={{ lat: form.latitude, lng: form.longitude }}
                   onPick={handleMapPick}
@@ -280,7 +278,7 @@ function ReportPage() {
             </div>
             
             <p className="text-[11px] text-slate-400 mt-2 text-center">
-              Click anywhere on a street to automatically extract the street name and coordinates!
+              Click anywhere on Vellore streets to automatically extract the street name and coordinates!
             </p>
           </div>
         </div>

@@ -1,11 +1,12 @@
 import { useState, useEffect } from 'react'
-import { MapContainer, TileLayer, Marker, Popup, Circle, Polyline, useMapEvents } from 'react-leaflet'
+import { MapContainer, TileLayer, Marker, Popup, Circle, Polyline, useMapEvents, useMap } from 'react-leaflet'
 import 'leaflet/dist/leaflet.css'
 import L from 'leaflet'
-import { CloudRain, Navigation, AlertTriangle, ShieldCheck, ThumbsUp, ThumbsDown, CheckCircle2, RefreshCw, Zap, RotateCcw } from 'lucide-react'
+import { CloudRain, Navigation, AlertTriangle, ShieldCheck, ThumbsUp, ThumbsDown, CheckCircle2, RefreshCw, Zap, RotateCcw, LocateFixed, Radio } from 'lucide-react'
 import { getIncidents, voteOnIncident, reverseGeocodeRoad, resetToRealDataset, submitIncident } from '../services/incidentService'
 import { fetchLiveWeather } from '../services/weatherService'
 import { fetchRealRoute } from '../services/routeService'
+import { getLiveUserCoordinates, VELLORE_DEFAULT } from '../services/locationService'
 
 // Custom map marker icon helper
 const createCustomIcon = (color, label = '') => new L.DivIcon({
@@ -20,6 +21,17 @@ const createCustomIcon = (color, label = '') => new L.DivIcon({
   iconAnchor: [11, 11],
 })
 
+// Pulsating live user location marker
+const userLocationIcon = new L.DivIcon({
+  className: 'user-live-pin',
+  html: `<div style="position:relative; width:22px; height:22px;">
+    <div style="position:absolute; width:22px; height:22px; border-radius:50%; background:#3b82f6; border:3px solid white; box-shadow:0 0 12px #2563eb; z-index:2;"></div>
+    <div style="position:absolute; width:44px; height:44px; border-radius:50%; background:rgba(59,130,246,0.35); top:-11px; left:-11px; animation:ping 1.8s cubic-bezier(0,0,0.2,1) infinite; z-index:1;"></div>
+  </div>`,
+  iconSize: [22, 22],
+  iconAnchor: [11, 11],
+})
+
 const statusIcons = {
   closed: createCustomIcon('#ef4444', '!'),
   restricted: createCustomIcon('#f97316', '▲'),
@@ -28,19 +40,35 @@ const statusIcons = {
   resolved: createCustomIcon('#22c55e', '✓'),
 }
 
+// Map events and click listener
 function MapClickHandler({ onMapClick }) {
   useMapEvents({
-    click: (e) => {
-      onMapClick(e.latlng)
-    }
+    click: (e) => onMapClick(e.latlng)
   })
+  return null
+}
+
+// Map view controller that dynamically flies to user position when center updates
+function MapViewController({ center }) {
+  const map = useMap()
+  useEffect(() => {
+    if (center && center[0] && center[1]) {
+      map.flyTo(center, 14, { animate: true, duration: 1.2 })
+    }
+  }, [center, map])
   return null
 }
 
 function MapPage() {
   const [incidents, setIncidents] = useState([])
   const [selectedIncident, setSelectedIncident] = useState(null)
-  const [center, setCenter] = useState([18.5204, 73.8567]) // Pune Center
+  
+  // Start centered on Vellore
+  const [center, setCenter] = useState([VELLORE_DEFAULT.lat, VELLORE_DEFAULT.lng])
+  const [userLocation, setUserLocation] = useState(null)
+  const [locatingUser, setLocatingUser] = useState(false)
+  const [locationName, setLocationName] = useState('Vellore, Tamil Nadu')
+
   const [weather, setWeather] = useState(null)
   const [loadingWeather, setLoadingWeather] = useState(false)
   const [votingId, setVotingId] = useState(null)
@@ -57,25 +85,33 @@ function MapPage() {
     setIncidents(data)
   }
 
+  // Detect live location on mount
   useEffect(() => {
     loadData()
+    handleLocateMe()
 
     const handleUpdate = () => loadData()
     window.addEventListener('pathguard_update', handleUpdate)
-
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          loadWeather(pos.coords.latitude, pos.coords.longitude)
-        },
-        () => loadWeather(18.5204, 73.8567)
-      )
-    } else {
-      loadWeather(18.5204, 73.8567)
-    }
-
     return () => window.removeEventListener('pathguard_update', handleUpdate)
   }, [])
+
+  // Auto-detect location via GPS / IP and fetch weather
+  const handleLocateMe = async () => {
+    setLocatingUser(true)
+    const loc = await getLiveUserCoordinates()
+    const coords = [loc.lat, loc.lng]
+
+    setUserLocation(coords)
+    setCenter(coords)
+
+    // Reverse geocode to find road / city name
+    const street = await reverseGeocodeRoad(loc.lat, loc.lng)
+    setLocationName(street)
+
+    // Load real weather for this exact position
+    loadWeather(loc.lat, loc.lng)
+    setLocatingUser(false)
+  }
 
   const loadWeather = async (lat, lng) => {
     setLoadingWeather(true)
@@ -115,18 +151,21 @@ function MapPage() {
     setRouteResults(null)
   }
 
-  // Live Hackathon Pitch Demo: Simulates a sudden real flash-flood incident
+  // Live Hackathon Pitch Demo: Simulates a sudden real flash-flood incident at user's current city
   const triggerLiveSimulation = async () => {
     setSimulating(true)
+    const baseLat = userLocation ? userLocation[0] : VELLORE_DEFAULT.lat
+    const baseLng = userLocation ? userLocation[1] : VELLORE_DEFAULT.lng
+
     const liveFlood = {
-      reporter_name: 'PMRDA Flood Telemetry Sensor #14',
+      reporter_name: 'Vellore Smart City Sensor #09',
       incident_type: 'Waterlogging',
-      road: 'Bavdhan Underpass / Chandani Chowk Junction',
-      description: 'FLASH ALERT: Runoff surge measured 1.8 ft. Water rise rate 0.8 cm/min. Commuters advised to divert via Paud Road.',
-      latitude: 18.5080 + (Math.random() - 0.5) * 0.02,
-      longitude: 73.7850 + (Math.random() - 0.5) * 0.02,
+      road: 'Katpadi Road near Old Bus Stand Underpass',
+      description: 'FLASH ALERT: Inflow spike 2.1 ft after intense cloud burst. Water rising at 1.2 cm/min. Diverting heavy vehicles via bypass.',
+      latitude: baseLat + (Math.random() - 0.5) * 0.015,
+      longitude: baseLng + (Math.random() - 0.5) * 0.015,
       severity: 'high',
-      rainfall_mm: 24.5
+      rainfall_mm: 22.8
     }
 
     await submitIncident(liveFlood)
@@ -140,22 +179,31 @@ function MapPage() {
       {/* Left Control Panel / Feed */}
       <div className="w-full md:w-96 bg-slate-800 border-r border-slate-700 flex flex-col h-full overflow-hidden z-10 shadow-xl">
         
-        {/* Live Weather & Flood Watch Banner */}
+        {/* Live Weather & Location Banner */}
         <div className="p-4 bg-slate-850 border-b border-slate-700">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-              <CloudRain size={14} className="text-blue-400" /> Live Weather Intelligence
+              <Radio size={14} className="text-green-400 animate-pulse" /> Live Telemetry
             </span>
-            <button onClick={() => loadWeather(center[0], center[1])} title="Refresh Weather" className="text-slate-400 hover:text-white">
-              <RefreshCw size={12} className={loadingWeather ? 'animate-spin' : ''} />
+            <button
+              onClick={handleLocateMe}
+              disabled={locatingUser}
+              className="flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded bg-blue-600/30 border border-blue-500 text-blue-300 hover:bg-blue-600 hover:text-white transition-all"
+            >
+              <LocateFixed size={12} className={locatingUser ? 'animate-spin' : ''} />
+              {locatingUser ? 'Locating...' : 'My Live Location'}
             </button>
+          </div>
+
+          <div className="text-xs text-slate-300 font-semibold mb-2 truncate">
+            📍 <span className="text-white">{locationName}</span>
           </div>
 
           {weather ? (
             <div className="bg-slate-900/80 rounded-xl p-3 border border-slate-700 flex items-center justify-between">
               <div>
-                <div className="text-sm font-semibold text-white">{weather.temp_c}°C · {weather.isRaining ? 'Raining' : 'Clear Sky'}</div>
-                <div className="text-xs text-slate-400">Precipitation: <strong className="text-blue-300">{weather.rain_mm} mm/h</strong></div>
+                <div className="text-sm font-semibold text-white">{weather.temp_c}°C · {weather.isRaining ? 'Precipitation Active' : 'Sky Normal'}</div>
+                <div className="text-xs text-slate-400">Rainfall: <strong className="text-blue-300">{weather.rain_mm} mm/h</strong></div>
               </div>
               <div className="text-right">
                 <div className="text-xs text-slate-400">Flood Hazard</div>
@@ -163,7 +211,7 @@ function MapPage() {
               </div>
             </div>
           ) : (
-            <div className="text-xs text-slate-400">Fetching live meteorology data...</div>
+            <div className="text-xs text-slate-400">Fetching live telemetry for your location...</div>
           )}
         </div>
 
@@ -235,7 +283,7 @@ function MapPage() {
               </button>
               <button
                 onClick={resetToRealDataset}
-                title="Reset to Ground Truth Pune Data"
+                title="Reset to Ground Truth Vellore Data"
                 className="text-slate-400 hover:text-white"
               >
                 <RotateCcw size={12} />
@@ -306,6 +354,26 @@ function MapPage() {
           />
 
           <MapClickHandler onMapClick={handleMapClick} />
+          <MapViewController center={center} />
+
+          {/* User's Real Live Location Pin (Blue Pulsating) */}
+          {userLocation && (
+            <>
+              <Marker position={userLocation} icon={userLocationIcon}>
+                <Popup>
+                  <div className="text-xs text-slate-900">
+                    <strong className="text-blue-600">📍 You are here</strong>
+                    <div className="text-slate-600 mt-0.5">{locationName}</div>
+                  </div>
+                </Popup>
+              </Marker>
+              <Circle
+                center={userLocation}
+                radius={200}
+                pathOptions={{ color: '#3b82f6', fillColor: '#3b82f6', fillOpacity: 0.12 }}
+              />
+            </>
+          )}
 
           {/* Draw Start & Destination Markers */}
           {startPoint && (
@@ -333,7 +401,7 @@ function MapPage() {
             />
           ))}
 
-          {/* Render Real Incident Markers & Hazard Radii */}
+          {/* Render Real Vellore Incident Markers & Hazard Radii */}
           {incidents.map((inc) => {
             const impact = inc.road_impact || 'caution'
             const markerIcon = statusIcons[impact] || statusIcons.caution
@@ -381,12 +449,15 @@ function MapPage() {
           })}
         </MapContainer>
 
-        {/* Floating Instruction Banner */}
-        <div className="absolute top-4 right-4 z-[400] bg-slate-900/90 backdrop-blur border border-slate-700 rounded-xl px-4 py-2.5 text-xs text-slate-300 shadow-xl max-w-xs hidden sm:block">
-          <div className="font-semibold text-white flex items-center gap-1.5 mb-1">
-            <CheckCircle2 size={14} className="text-blue-400" /> Real Pune Ground Truth Layer
-          </div>
-          Pins show actual flood underpasses, metro construction & accident sites. Click any road to route!
+        {/* Floating Quick Action Button */}
+        <div className="absolute top-4 right-4 z-[400] flex flex-col items-end gap-2">
+          <button
+            onClick={handleLocateMe}
+            className="flex items-center gap-1.5 bg-slate-900/95 backdrop-blur text-blue-400 hover:text-white hover:bg-blue-600 border border-slate-700 px-3.5 py-2 rounded-xl text-xs font-bold shadow-2xl transition-all"
+          >
+            <LocateFixed size={14} className={locatingUser ? 'animate-spin' : ''} />
+            Center on Vellore Live
+          </button>
         </div>
       </div>
     </div>
