@@ -7,6 +7,7 @@ import { getIncidents, voteOnIncident, reverseGeocodeRoad, resetToRealDataset, s
 import { fetchLiveWeather } from '../services/weatherService'
 import { fetchRealRoute } from '../services/routeService'
 import { getLiveUserCoordinates, VELLORE_DEFAULT } from '../services/locationService'
+import { supabase } from '../lib/supabaseClient'
 
 // Custom map marker icon helper
 const createCustomIcon = (color, label = '') => new L.DivIcon({
@@ -85,14 +86,31 @@ function MapPage() {
     setIncidents(data)
   }
 
-  // Detect live location on mount
+  // Detect live location on mount & setup Realtime WebSockets
   useEffect(() => {
     loadData()
     handleLocateMe()
 
     const handleUpdate = () => loadData()
     window.addEventListener('pathguard_update', handleUpdate)
-    return () => window.removeEventListener('pathguard_update', handleUpdate)
+
+    // Supabase Live WebSocket Subscription
+    const channel = supabase
+      .channel('public_incidents_realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'incidents' },
+        (payload) => {
+          console.log('⚡ Supabase Realtime event received:', payload)
+          loadData()
+        }
+      )
+      .subscribe()
+
+    return () => {
+      window.removeEventListener('pathguard_update', handleUpdate)
+      supabase.removeChannel(channel)
+    }
   }, [])
 
   // Auto-detect location via GPS / IP and fetch weather

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Shield, CheckCircle, XCircle, Clock, AlertTriangle, TrendingUp, Filter, AlertOctagon } from 'lucide-react'
 import { getIncidents, updateAuthorityIncident } from '../services/incidentService'
+import { supabase } from '../lib/supabaseClient'
 
 const statusBadge = {
   pending: 'bg-yellow-900/60 text-yellow-300 border-yellow-700',
@@ -24,7 +25,22 @@ function AdminPage() {
     loadData()
     const handleUpdate = () => loadData()
     window.addEventListener('pathguard_update', handleUpdate)
-    return () => window.removeEventListener('pathguard_update', handleUpdate)
+
+    const channel = supabase
+      .channel('admin_incidents_realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'incidents' },
+        () => {
+          loadData()
+        }
+      )
+      .subscribe()
+
+    return () => {
+      window.removeEventListener('pathguard_update', handleUpdate)
+      supabase.removeChannel(channel)
+    }
   }, [])
 
   const handleAction = async (id, decision) => {
